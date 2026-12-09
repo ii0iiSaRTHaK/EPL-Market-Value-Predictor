@@ -2,7 +2,7 @@
 
 **From player performance to a six-month market-value signal.**
 
-**[Open the live web app](https://predict-marketvalue-epl-git-main-larpers13.vercel.app/)**
+**[Open the live web app](https://predict-marketvalue-epl.vercel.app/)**
 
 See [setup and deployment instructions](PL%20project/README.md) and [UI source provenance](PL%20project/UI-IMPLEMENTATION.md).
 
