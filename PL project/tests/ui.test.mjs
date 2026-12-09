@@ -10,7 +10,7 @@ const sourceScene = await readFile(new URL('../public/landing-pages/inner-green-
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const response = (data, ok = true) => ({ok, json:async () => data});
 const players = [{id:'2025-26:mohamed salah',name:'Mohamed Salah',position:'Midfielder',season:'2025-26'},{id:'2024-25:salah example',name:'Another Salah',position:'Attacker',season:'2024-25'}];
-const valuation = {name:'Mohamed Salah',position:'Midfielder',season:'2025-26',predictedValue:0,statsSeasons:'2024-25 and 2025-26',dataSource:'Historical FPL dataset',features:{goals_12m:0,assists_12m:0,minutes_played_12m:0,games_12m:null}};
+const valuation = {name:'Mohamed Salah',position:'Midfielder',season:'2025-26',predictedValue:0,currentMarketValue:1000000,currentMarketValueDate:'2026-06-03',predictedChangePct:-100,statsSeasons:'2024-25 and 2025-26',dataSource:'Historical FPL dataset',features:{goals_365d:0,assists_365d:0,minutes_365d:0,appearances_365d:null}};
 
 function setup(route = () => response({players})) {
   const dom = new JSDOM(html, {url:'http://localhost:3001/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:new VirtualConsole()});

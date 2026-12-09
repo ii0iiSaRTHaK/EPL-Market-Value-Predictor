@@ -1,4 +1,4 @@
-"""Read one feature row from stdin and run the saved XGBoost candidate."""
+"""Read a live-compatible feature row and apply the CatBoost change model."""
 
 import json
 import math
@@ -10,36 +10,38 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parent
-MODEL_PATH = ROOT / "models" / "pl_value_model_xgboost_retrained.joblib"
-FEATURES = [
-    "age", "height_in_cm", "goals_12m", "assists_12m", "minutes_played_12m",
-    "yellow_cards_12m", "red_cards_12m", "games_12m", "minutes_per_game",
-    "position", "sub_position", "foot", "country_of_citizenship", "current_club_name",
-]
+MODEL_PATH = ROOT / "models" / "value_change_catboost.joblib"
 
 
-def predict(row, model):
-    frame = pd.DataFrame([{name: row.get(name) for name in FEATURES}], columns=FEATURES)
-    predicted_log = float(model.predict(frame)[0])
-    predicted_value = max(math.expm1(predicted_log), 0.0)
-    return {"predicted_value_eur": round(predicted_value)}
+def predict(row, artifact):
+    features = artifact["features"]
+    frame = pd.DataFrame([{name: row.get(name) for name in features}], columns=features)
+    for name in artifact["categorical"]:
+        frame[name] = frame[name].fillna("Unknown").astype(str)
+    log_change = float(artifact["model"].predict(frame)[0])
+    factor = math.exp(max(min(log_change, 5.0), -5.0))
+    current_value = float(row["value_eur"])
+    return {
+        "predicted_log_change": log_change,
+        "predicted_change_pct": round((factor - 1.0) * 100.0, 1),
+        "predicted_value_eur": round(current_value * factor),
+        "current_value_eur": round(current_value),
+    }
 
 
 def main():
     artifact = joblib.load(MODEL_PATH)
-    model = artifact["primary_model"]
     if "--worker" in sys.argv:
         print(json.dumps({"ready": True}), flush=True)
         for line in sys.stdin:
             try:
                 row = json.loads(line)
-                result = predict(row, model)
-                print(json.dumps({"ok": True, "result": result}), flush=True)
+                print(json.dumps({"ok": True, "result": predict(row, artifact)}), flush=True)
             except Exception as error:
                 print(json.dumps({"ok": False, "error": str(error)}), flush=True)
         return
     row = json.load(sys.stdin)
-    print(json.dumps(predict(row, model)))
+    print(json.dumps(predict(row, artifact)))
 
 
 if __name__ == "__main__":

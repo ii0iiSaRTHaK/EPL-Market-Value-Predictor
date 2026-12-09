@@ -36,7 +36,9 @@ const ENV_PYTHON = process.env.PYTHON?.trim();
 const PYTHON = configuredPythonExists(ENV_PYTHON)
   ? ENV_PYTHON
   : venvHasPythonBase() ? VENV_PYTHON : 'python';
-const modelAvailable = fs.existsSync(path.join(ROOT, 'models', 'pl_value_model_xgboost_retrained.joblib'));
+const modelAvailable = fs.existsSync(path.join(ROOT, 'models', 'value_change_catboost.joblib'));
+const marketValuesPath = path.join(ROOT, 'data', 'current_market_values.json');
+const marketValues = fs.existsSync(marketValuesPath) ? JSON.parse(fs.readFileSync(marketValuesPath, 'utf8')) : {};
 const mimeTypes = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.woff2': 'font/woff2' };
 const apiCache = new Map();
 
@@ -65,7 +67,7 @@ function parseCsv(text) {
 }
 
 async function seasonPlayers(season) {
-  const url = `${DATA_BASE}/${season}/cleaned_players.csv`;
+  const url = `${DATA_BASE}/${season}/players_raw.csv`;
   const cached = apiCache.get(url);
   if (cached && cached.expiresAt > Date.now()) return cached.promise;
   const promise = (async () => {
@@ -75,6 +77,14 @@ async function seasonPlayers(season) {
     if (!players.length || !('first_name' in players[0]) || !('second_name' in players[0])) {
       throw new Error(`Historical player data for ${season} has an unexpected format.`);
     }
+    try {
+      const teamsResponse = await fetch(`${DATA_BASE}/${season}/teams.csv`, { signal: AbortSignal.timeout(20000) });
+      if (teamsResponse.ok) {
+        const teams = parseCsv(await teamsResponse.text());
+        const names = new Map(teams.map((team) => [String(team.id), team.name]));
+        for (const player of players) player.team_name = names.get(String(player.team)) || 'Unknown';
+      }
+    } catch { /* Team labels are optional; the model accepts Unknown. */ }
     return players;
   })();
   apiCache.set(url, { promise, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
@@ -84,6 +94,17 @@ async function seasonPlayers(season) {
 
 function normalizedName(name) {
   return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function currentMarketValue(name, club) {
+  const records = marketValues[normalizedName(name)] || [];
+  if (!records.length) return null;
+  const clubKey = normalizedName(club).replace(/\b(fc|afc|football club)\b/g, '').trim();
+  const match = records.find((record) => {
+    const recordClub = normalizedName(record.club).replace(/\b(fc|afc|football club)\b/g, '').trim();
+    return clubKey && recordClub && (clubKey === recordClub || clubKey.includes(recordClub) || recordClub.includes(clubKey));
+  });
+  return match || records[0];
 }
 
 function editDistance(a, b) {
@@ -107,7 +128,7 @@ function playerMatches(player, query) {
 
 function rowSummary(player) {
   const name = `${player.first_name} ${player.second_name}`.trim();
-  const position = ({ GK: 'Goalkeeper', DEF: 'Defender', MID: 'Midfielder', FWD: 'Attacker' })[player.element_type] || 'Player';
+  const position = ({ GK: 'Goalkeeper', DEF: 'Defender', MID: 'Midfielder', FWD: 'Attacker', 1: 'Goalkeeper', 2: 'Defender', 3: 'Midfielder', 4: 'Attacker' })[player.element_type] || 'Player';
   return { id: `${player.season}:${normalizedName(name)}`, name, age: null, country: '', height: '', image: '', club: '', position, subPosition: '', foot: '', league: 'Premier League', season: player.season };
 }
 
@@ -159,12 +180,12 @@ function ensureModelWorker() {
     });
     child.once('close', (code) => {
       const detail = modelWorkerStderr.trim() || modelWorkerError || `The model worker exited with code ${code}.`;
-      const missingDependency = detail.match(/No module named ['"]?(sklearn|pandas|xgboost|joblib)/i);
+      const missingDependency = detail.match(/No module named ['"]?(catboost|pandas|joblib)/i);
       const brokenVenv = /did not find executable at|cannot find the path specified/i.test(detail);
       const error = missingDependency
         ? new Error(`The selected Python (${PYTHON}) is missing ${missingDependency[1]}. Install packages with: "${PYTHON}" -m pip install -r requirements.txt`)
         : brokenVenv
-          ? new Error('The project virtual environment points to a Python installation that is no longer available. Recreate .venv using your installed Python 3.13, then install requirements.txt again.')
+          ? new Error('The project virtual environment points to a Python installation that is no longer available. Recreate it with Python 3.12 or 3.13, then install requirements.txt again.')
           : new Error(detail);
       modelWorker = null; modelWorkerStart = null; modelWorkerReady = false; modelWorkerBuffer = ''; modelWorkerStderr = '';
       modelWorkerError = error.message;
@@ -208,26 +229,37 @@ async function predictPlayer(id) {
   if (!current && !prior) throw new Error('No historical stats were returned for this player.');
   const player = current || prior;
   const profile = rowSummary({ ...player, season: current ? season : SEASONS[index - 1] });
+  const valueRecord = currentMarketValue(profile.name, player.team_name);
+  if (!valueRecord) throw new Error('No recent market value is available for this player.');
   const sum = (key) => (Number(current?.[key]) || 0) + (Number(prior?.[key]) || 0);
   const minutes = sum('minutes');
-  const games = null;
+  const appearances = sum('starts');
+  const birthDate = player.birth_date ? new Date(`${player.birth_date}T00:00:00Z`) : null;
+  const age = birthDate && Number.isFinite(birthDate.getTime())
+    ? Math.max(0, (Date.now() - birthDate.getTime()) / (365.2425 * 24 * 60 * 60 * 1000))
+    : null;
+  const positions = { Goalkeeper: 'Goalkeeper', Defender: 'Defender', Midfielder: 'Midfield', Attacker: 'Attack' };
   const features = {
-    age: null,
-    height_in_cm: null,
-    goals_12m: sum('goals_scored'), assists_12m: sum('assists'), minutes_played_12m: minutes,
-    yellow_cards_12m: sum('yellow_cards'), red_cards_12m: sum('red_cards'), games_12m: games,
-    minutes_per_game: null,
-    position: ({ Goalkeeper: 'Goalkeeper', Defender: 'Defender', Midfielder: 'Midfield', Attacker: 'Attack' })[profile.position] || profile.position || null,
-    sub_position: null, foot: null, country_of_citizenship: null, current_club_name: null,
+    age,
+    goals_365d: sum('goals_scored'), assists_365d: sum('assists'), minutes_365d: minutes,
+    yellow_cards_365d: sum('yellow_cards'), red_cards_365d: sum('red_cards'),
+    appearances_365d: appearances,
+    minutes_per_appearance_365d: appearances > 0 ? minutes / appearances : null,
+    value_eur: valueRecord.value_eur, horizon_days: 180,
+    position: positions[profile.position] || 'Unknown',
+    club: player.team_name || 'Unknown',
   };
   const prediction = await modelPrediction(features);
   return {
-    ...profile,
+    ...profile, age: age == null ? null : Math.round(age * 10) / 10, club: features.club,
     predictedValue: prediction.predicted_value_eur,
-    model: 'XGBoost market-value model',
+    currentMarketValue: prediction.current_value_eur,
+    currentMarketValueDate: valueRecord.as_of,
+    predictedChangePct: prediction.predicted_change_pct,
+    model: 'CatBoost market-value change model',
     dataSource: 'Fantasy Premier League historical dataset',
     statsSeasons: prior ? `${SEASONS[index - 1]} and ${season}` : season,
-    statsWindowNote: 'Inputs are totals from the selected and preceding seasons, not a rolling 12-month window. Age, height, appearances, foot, citizenship, and club are unavailable in this dataset.',
+    statsWindowNote: 'The selected and preceding full-season totals approximate the trailing 365-day training window. FPL starts approximate appearances.',
     features,
   };
 }
@@ -260,7 +292,7 @@ const server = http.createServer(async (req, res) => {
   }
   const playerMatch = url.pathname.match(/^\/api\/players\/([^/]+)\/prediction$/);
   if (playerMatch && req.method === 'GET') {
-    if (!modelAvailable) return sendJson(res, { error: 'The trained XGBoost model file is missing.' }, 503);
+    if (!modelAvailable) return sendJson(res, { error: 'The trained CatBoost value-change model file is missing.' }, 503);
     try { return sendJson(res, await predictPlayer(decodeURIComponent(playerMatch[1]))); }
     catch (error) { return sendJson(res, { error: error.message }, 502); }
   }
@@ -274,7 +306,7 @@ const server = http.createServer(async (req, res) => {
 
 const port = Number(process.env.PORT) || 3001;
 server.listen(port, () => {
-  console.log(`Premier League XGBoost Player Value running at http://localhost:${port} (historical FPL seasons: ${SEASONS.join(', ')})`);
+  console.log(`Premier League player value app running at http://localhost:${port} (historical FPL seasons: ${SEASONS.join(', ')})`);
   ensureModelWorker().catch((error) => console.error(`Model worker could not start: ${error.message}`));
 });
 

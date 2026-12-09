@@ -55,7 +55,7 @@ function openResults() {
 function renderResults(players) {
   selectedIndex = -1;
   input.removeAttribute('aria-activedescendant');
-  results.innerHTML = players.length ? players.map((player, index) => `<button type="button" class="search-result" id="player-option-${index}" role="option" tabindex="-1" aria-selected="false" data-id="${escapeHtml(player.id)}"><span>${portrait(player.name)}</span><span><span class="result-name">${escapeHtml(player.name)}</span><span class="result-meta">${escapeHtml(player.position || 'Player')} · ${escapeHtml(player.season || 'Historical season')}</span></span><span class="result-arrow" aria-hidden="true">↗</span></button>`).join('') : '<div class="no-results">No players found. Try a shorter name or check the spelling.</div>';
+  results.innerHTML = players.length ? players.map((player, index) => `<button type="button" class="search-result" id="player-option-${index}" role="option" tabindex="-1" aria-selected="false" data-id="${escapeHtml(player.id)}" data-name="${escapeHtml(player.name)}" data-position="${escapeHtml(player.position || 'Player')}" data-season="${escapeHtml(player.season || 'Historical season')}"><span>${portrait(player.name)}</span><span><span class="result-name">${escapeHtml(player.name)}</span><span class="result-meta">${escapeHtml(player.position || 'Player')} · ${escapeHtml(player.season || 'Historical season')}</span></span><span class="result-arrow" aria-hidden="true">↗</span></button>`).join('') : '<div class="no-results">No players found. Try a shorter name or check the spelling.</div>';
   announcement.textContent = players.length ? `${players.length} matching player${players.length === 1 ? '' : 's'}. Use the arrow keys to choose.` : 'No matching players found.';
   openResults();
 }
@@ -110,7 +110,7 @@ document.querySelectorAll('[data-query]').forEach(button => button.addEventListe
 results.addEventListener('mousedown', event => event.preventDefault());
 results.addEventListener('click', event => {
   const option = event.target.closest('.search-result');
-  if (option) selectPlayer(option.dataset.id);
+  if (option) selectPlayer(option.dataset.id, null, option.dataset);
 });
 
 input.addEventListener('keydown', event => {
@@ -126,7 +126,8 @@ input.addEventListener('keydown', event => {
   }
   if (event.key === 'Enter') {
     event.preventDefault();
-    selectPlayer(items[Math.max(0, selectedIndex)].dataset.id);
+    const item = items[Math.max(0, selectedIndex)];
+    selectPlayer(item.dataset.id, null, item.dataset);
   }
 });
 
@@ -160,10 +161,14 @@ async function selectPlayer(id) {
     if (!response.ok) throw new Error(data.error || 'Could not calculate this valuation.');
     if (requestId !== activePrediction) return;
     const features = data.features || {};
-    const value = data.predictedValue == null || !Number.isFinite(Number(data.predictedValue)) ? 'Unavailable' : new Intl.NumberFormat('en-GB', {style:'currency',currency:'EUR',maximumFractionDigits:0}).format(Number(data.predictedValue));
+    const money = amount => amount == null || !Number.isFinite(Number(amount)) ? 'Unavailable' : new Intl.NumberFormat('en-GB', {style:'currency',currency:'EUR',maximumFractionDigits:0}).format(Number(amount));
+    const value = money(data.predictedValue);
+    const currentValue = money(data.currentMarketValue);
+    const change = Number(data.predictedChangePct);
+    const changeLabel = Number.isFinite(change) ? `${change > 0 ? '+' : ''}${new Intl.NumberFormat('en-GB', {maximumFractionDigits:1}).format(change)}%` : 'Unavailable';
     input.value = data.name || input.value;
     clearSearch.hidden = !input.value;
-    resultSection.innerHTML = `<article class="result-shell"><div class="result-header"><div class="result-main">${portrait(data.name, true)}<div><span class="result-kicker">PREMIER LEAGUE · ${escapeHtml(data.season)}</span><h3 class="result-title">${escapeHtml(data.name)}</h3><p class="result-sub">${escapeHtml(data.position || 'Player')} · Season snapshot</p></div></div><button type="button" class="result-close" data-dismiss>Clear result ×</button></div><div class="valuation-body"><div class="value-panel"><span class="value-label">Estimated market value</span><strong class="predicted-value">${value}</strong><span class="current-note">Experimental XGBoost estimate · EUR</span></div><dl class="stats-grid"><div><dt>Goals</dt><dd>${formatNumber(features.goals_12m)}</dd></div><div><dt>Assists</dt><dd>${formatNumber(features.assists_12m)}</dd></div><div><dt>Minutes played</dt><dd>${formatNumber(features.minutes_played_12m)}</dd></div><div><dt>Appearances</dt><dd>${formatNumber(features.games_12m)}</dd></div></dl></div><div class="data-context"><span>Performance totals: ${escapeHtml(data.statsSeasons)}</span><span>${escapeHtml(data.dataSource)}</span></div><details class="model-note"><summary>Understand this estimate</summary><p>These full-season totals may span close to two years. They are not the rolling 12-month inputs used in training. Age, height, appearances, and several other profile fields are unavailable, so treat this estimate as highly experimental. The model’s historical holdout median absolute percentage error was 47.9%; that score does not describe this incomplete input setup. This is a market-value estimate, not a transfer-fee prediction.</p></details></article>`;
+    resultSection.innerHTML = `<article class="result-shell"><div class="result-header"><div class="result-main">${portrait(data.name, true)}<div><span class="result-kicker">PREMIER LEAGUE · ${escapeHtml(data.season)}</span><h3 class="result-title">${escapeHtml(data.name)}</h3><p class="result-sub">${escapeHtml(data.position || 'Player')} · ${escapeHtml(data.club || 'Club unavailable')}</p></div></div><button type="button" class="result-close" data-dismiss>Clear result ×</button></div><div class="valuation-body"><div class="value-panel"><span class="value-label">Estimated value in ~6 months</span><strong class="predicted-value">${value}</strong><span class="current-note">From ${currentValue} (${escapeHtml(data.currentMarketValueDate || 'latest available reference')}) · ${changeLabel} projected change</span></div><dl class="stats-grid"><div><dt>Goals (selected + prior season)</dt><dd>${formatNumber(features.goals_365d)}</dd></div><div><dt>Assists</dt><dd>${formatNumber(features.assists_365d)}</dd></div><div><dt>Minutes played</dt><dd>${formatNumber(features.minutes_365d)}</dd></div><div><dt>Starts (appearance proxy)</dt><dd>${formatNumber(features.appearances_365d)}</dd></div></dl></div><div class="data-context"><span>Performance totals: ${escapeHtml(data.statsSeasons)}</span><span>${escapeHtml(data.dataSource)}</span></div><details class="model-note"><summary>Understand this estimate</summary><p>Player stats are fetched by name from the selected and prior FPL seasons. The latest available Transfermarkt valuation for that player provides the euro baseline automatically. CatBoost estimates the log change about six months ahead. Holdout median percentage error on this change task was 15.2%; it is not directly comparable to the former absolute-value score. FPL totals approximate a rolling year, and starts approximate appearances. Values are estimates, not transfer fees.</p></details></article>`;
   } catch (error) {
     if (requestId !== activePrediction || error.name === 'AbortError') return;
     console.error('Player valuation failed:', error.message);

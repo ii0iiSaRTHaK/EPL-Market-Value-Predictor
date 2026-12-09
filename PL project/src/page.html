@@ -55,9 +55,9 @@
       <div class="method-intro"><span class="overline">Behind the estimate</span><h2 id="method-heading">A model.<br>A perspective.</h2><p>Performance is a starting point. Context is everything. Here’s what goes into the number—and what it leaves out.</p><a class="text-link" href="https://github.com/ii0iiSaRTHaK/EPL-Market-Value-Predictor" target="_blank" rel="noopener noreferrer">Explore the project <span aria-hidden="true">↗</span></a></div>
       <div class="method-steps">
         <article><span>01</span><div><h3>Find the player</h3><p>Names, positions, and season statistics come from public Fantasy Premier League datasets. Search across five season snapshots, including historical players.</p></div></article>
-        <article><span>02</span><div><h3>Read the performance</h3><p>Goals, assists, minutes, and cards from the selected and preceding seasons become inputs to the saved XGBoost model.</p></div></article>
-        <article><span>03</span><div><h3>Keep the context</h3><p>This is an experimental market-value estimate, not a transfer fee. Age, height, appearances, and several profile fields are unavailable. Full-season totals differ from the model’s rolling-year training inputs.</p></div></article>
-        <details><summary>What does the evaluation tell us?<span aria-hidden="true">+</span></summary><p>The saved model’s historical holdout median absolute percentage error was 47.9%, with RMSE around €14.4 million. Those results describe the historical test set; they do not measure the incomplete input setup used in this app.</p></details>
+          <article><span>02</span><div><h3>Read the performance</h3><p>Searching a player fetches their current and prior season stats and the latest available market-value reference. The CatBoost model estimates the change automatically.</p></div></article>
+          <article><span>03</span><div><h3>Keep the context</h3><p>The model estimates a six-month change to a market value, not a transfer fee. FPL season totals approximate the rolling-year training window, and starts approximate appearances.</p></div></article>
+          <details><summary>What does the evaluation tell us?<span aria-hidden="true">+</span></summary><p>On an untouched chronological holdout, the new model’s median percentage error for the six-month change task was 15.24%, versus 16.67% for the median-change baseline. This target differs from the former absolute-value model’s evaluation and does not promise current prediction accuracy.</p></details>
       </div>
     </section>
   </main>

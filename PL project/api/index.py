@@ -1,6 +1,7 @@
 """Vercel Python entrypoint for the existing player search and model API."""
 
 import csv
+from datetime import date, datetime
 import io
 import json
 import math
@@ -19,16 +20,13 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL_PATH = ROOT / "models" / "pl_value_model_xgboost_retrained.joblib"
+MODEL_PATH = ROOT / "models" / "value_change_catboost.joblib"
+MARKET_VALUES_PATH = ROOT / "data" / "current_market_values.json"
 DATA_BASE = "https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/data"
 SEASONS = ["2022-23", "2023-24", "2024-25", "2025-26", "2026-27"]
-FEATURES = [
-    "age", "height_in_cm", "goals_12m", "assists_12m", "minutes_played_12m",
-    "yellow_cards_12m", "red_cards_12m", "games_12m", "minutes_per_game",
-    "position", "sub_position", "foot", "country_of_citizenship", "current_club_name",
-]
 _season_cache = {}
 _model = None
+_market_values = None
 
 
 def _json(handler, payload, status=200):
@@ -47,11 +45,27 @@ def _normalize(name):
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", value.lower())).strip()
 
 
+def _current_market_value(name, club):
+    global _market_values
+    if _market_values is None:
+        with MARKET_VALUES_PATH.open("r", encoding="utf-8") as source:
+            _market_values = json.load(source)
+    records = _market_values.get(_normalize(name), [])
+    if not records:
+        return None
+    club_key = re.sub(r"\b(fc|afc|football club)\b", "", _normalize(club)).strip()
+    for record in records:
+        record_club = re.sub(r"\b(fc|afc|football club)\b", "", _normalize(record.get("club"))).strip()
+        if club_key and record_club and (club_key == record_club or club_key in record_club or record_club in club_key):
+            return record
+    return records[0]
+
+
 def _season_players(season):
     cached = _season_cache.get(season)
     if cached and cached[0] > time.monotonic():
         return cached[1]
-    url = f"{DATA_BASE}/{season}/cleaned_players.csv"
+    url = f"{DATA_BASE}/{season}/players_raw.csv"
     try:
         with urlopen(url, timeout=20) as response:
             text = response.read().decode("utf-8-sig")
@@ -62,6 +76,15 @@ def _season_players(season):
         raise RuntimeError(f"Historical player data for {season} has an unexpected format.")
     for row in rows:
         row["season"] = season
+    try:
+        with urlopen(f"{DATA_BASE}/{season}/teams.csv", timeout=20) as response:
+            teams = list(csv.DictReader(io.StringIO(response.read().decode("utf-8-sig"))))
+        names = {str(team.get("id", "")): team.get("name", "Unknown") for team in teams}
+        for row in rows:
+            row["team_name"] = names.get(str(row.get("team", "")), "Unknown")
+    except (HTTPError, URLError, TimeoutError):
+        for row in rows:
+            row["team_name"] = "Unknown"
     _season_cache[season] = (time.monotonic() + 6 * 60 * 60, rows)
     return rows
 
@@ -126,13 +149,13 @@ def _load_model():
     global _model
     if _model is None:
         artifact = joblib.load(MODEL_PATH)
-        _model = artifact["primary_model"]
+        _model = artifact
     return _model
 
 
 def _predict(player_id):
     if not MODEL_PATH.is_file():
-        raise RuntimeError("The trained XGBoost model file is missing.")
+        raise RuntimeError("The trained CatBoost value-change model file is missing.")
     season, separator, wanted_name = player_id.partition(":")
     if not separator or season not in SEASONS or not wanted_name:
         raise ValueError("Invalid historical player selection. Search again.")
@@ -148,27 +171,45 @@ def _predict(player_id):
         raise ValueError("No historical stats were returned for this player.")
     selected = current or prior
     profile = _summary({**selected, "season": season if current else SEASONS[index - 1]})
+    value_record = _current_market_value(profile["name"], selected.get("team_name", ""))
+    if not value_record:
+        raise ValueError("No recent market value is available for this player.")
 
     def total(key):
         return float((current or {}).get(key) or 0) + float((prior or {}).get(key) or 0)
 
+    birth = selected.get("birth_date")
+    try:
+        age = (date.today() - datetime.strptime(birth, "%Y-%m-%d").date()).days / 365.2425 if birth else None
+    except ValueError:
+        age = None
     positions = {"Goalkeeper": "Goalkeeper", "Defender": "Defender", "Midfielder": "Midfield", "Attacker": "Attack"}
+    appearances = total("starts")
     features = {
-        "age": None, "height_in_cm": None, "goals_12m": total("goals_scored"),
-        "assists_12m": total("assists"), "minutes_played_12m": total("minutes"),
-        "yellow_cards_12m": total("yellow_cards"), "red_cards_12m": total("red_cards"),
-        "games_12m": None, "minutes_per_game": None,
+        "age": age, "goals_365d": total("goals_scored"),
+        "assists_365d": total("assists"), "minutes_365d": total("minutes"),
+        "yellow_cards_365d": total("yellow_cards"), "red_cards_365d": total("red_cards"),
+        "appearances_365d": appearances,
+        "minutes_per_appearance_365d": total("minutes") / appearances if appearances else None,
+        "value_eur": float(value_record["value_eur"]), "horizon_days": 180,
         "position": positions.get(profile["position"], profile["position"]),
-        "sub_position": None, "foot": None, "country_of_citizenship": None,
-        "current_club_name": None,
+        "club": selected.get("team_name") or "Unknown",
     }
-    frame = pd.DataFrame([{name: features.get(name) for name in FEATURES}], columns=FEATURES)
-    prediction = max(math.expm1(float(_load_model().predict(frame)[0])), 0.0)
+    artifact = _load_model()
+    frame = pd.DataFrame([{name: features.get(name) for name in artifact["features"]}], columns=artifact["features"])
+    for column in artifact["categorical"]:
+        frame[column] = frame[column].fillna("Unknown").astype(str)
+    log_change = float(artifact["model"].predict(frame)[0])
+    factor = math.exp(max(min(log_change, 5.0), -5.0))
     return {
-        **profile, "predictedValue": round(prediction), "model": "XGBoost market-value model",
+        **profile, "age": None if age is None else round(age, 1), "club": features["club"],
+        "currentMarketValue": round(float(value_record["value_eur"])), "currentMarketValueDate": value_record["as_of"],
+        "predictedValue": round(float(value_record["value_eur"]) * factor),
+        "predictedChangePct": round((factor - 1) * 100, 1),
+        "model": "CatBoost market-value change model",
         "dataSource": "Fantasy Premier League historical dataset",
         "statsSeasons": f"{SEASONS[index - 1]} and {season}" if prior else season,
-        "statsWindowNote": "Inputs are totals from the selected and preceding seasons, not a rolling 12-month window. Age, height, appearances, foot, citizenship, and club are unavailable in this dataset.",
+        "statsWindowNote": "The selected and preceding full-season totals approximate the trailing 365-day training window. FPL starts approximate appearances.",
         "features": features,
     }
 
