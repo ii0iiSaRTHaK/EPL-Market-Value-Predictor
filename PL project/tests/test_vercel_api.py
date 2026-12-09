@@ -38,8 +38,8 @@ class ServerlessApiTests(unittest.TestCase):
 
     def test_prediction_uses_two_seasons_and_model_position(self):
         captured = []
-        def predict(frame):
-            captured.append(frame.copy())
+        def predict(rows):
+            captured.append(rows[0].copy())
             return [math.log(1.2)]
         artifact = {"features": ["age", "goals_365d", "assists_365d", "minutes_365d",
                     "yellow_cards_365d", "red_cards_365d", "appearances_365d",
@@ -51,9 +51,9 @@ class ServerlessApiTests(unittest.TestCase):
             result = api._predict("2025-26:bukayo saka")
         self.assertEqual(result["predictedValue"], 12_000_000)
         self.assertEqual(result["predictedChangePct"], 20.0)
-        self.assertEqual(captured[0].iloc[0]["goals_365d"], 10)
-        self.assertEqual(captured[0].iloc[0]["position"], "Midfield")
-        self.assertAlmostEqual(captured[0].iloc[0]["age"], 25.3, places=1)
+        self.assertEqual(captured[0]["goals_365d"], 10)
+        self.assertEqual(captured[0]["position"], "Midfield")
+        self.assertAlmostEqual(captured[0]["age"], 25.3, places=1)
 
     def test_invalid_selection_does_not_download_data(self):
         with patch.object(api, "_season_players") as fetch:

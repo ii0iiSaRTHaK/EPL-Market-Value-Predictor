@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import joblib
-import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parent
@@ -14,11 +13,8 @@ MODEL_PATH = ROOT / "models" / "value_change_catboost.joblib"
 
 
 def predict(row, artifact):
-    features = artifact["features"]
-    frame = pd.DataFrame([{name: row.get(name) for name in features}], columns=features)
-    for name in artifact["categorical"]:
-        frame[name] = frame[name].fillna("Unknown").astype(str)
-    log_change = float(artifact["model"].predict(frame)[0])
+    features = {name: row.get(name) for name in artifact["features"]}
+    log_change = float(artifact["model"].predict([features])[0])
     factor = math.exp(max(min(log_change, 5.0), -5.0))
     current_value = float(row["value_eur"])
     return {

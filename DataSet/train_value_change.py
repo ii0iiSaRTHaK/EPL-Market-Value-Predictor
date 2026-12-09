@@ -3,14 +3,16 @@
 Run with the DataSet environment:
   .venv\\Scripts\\python.exe train_value_change.py
 
-Raw source files are only read. Prepared tables, reports, and model artifacts are
-written under DataSet/processed and DataSet/models.
+Raw source files are only read. Prepared tables, reports, and training artifacts
+are written under DataSet/processed and DataSet/models. A standalone inference
+export and small joblib wrapper are written into PL project/models for deployment.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import sys
 
 import duckdb
 import numpy as np
@@ -26,8 +28,11 @@ ROOT = Path(__file__).resolve().parent
 RAW = ROOT / "data" / "transfermarkt"
 OUT = ROOT / "processed"
 MODELS = ROOT / "models"
+APP_ROOT = ROOT.parent / "PL project"
+APP_MODELS = APP_ROOT / "models"
 OUT.mkdir(exist_ok=True)
 MODELS.mkdir(exist_ok=True)
+APP_MODELS.mkdir(exist_ok=True)
 
 VALUATIONS = (RAW / "player_valuations.csv").as_posix().replace("'", "''")
 PLAYERS = (RAW / "players.csv").as_posix().replace("'", "''")
@@ -265,8 +270,10 @@ def train(frame: pd.DataFrame) -> None:
                       eval_set=(x_valid, y_valid), early_stopping_rounds=120, verbose=False)
         valid_pred = candidate.predict(x_valid)
         candidates.append((metrics(y_valid, valid_pred, valid_df.value_eur.to_numpy())[
-            "median_absolute_percentage_error_pct"], label, candidate))
-    _, selected_label, model = min(candidates, key=lambda item: item[0])
+            "median_absolute_percentage_error_pct"], label, loss, metric, candidate))
+    _, selected_label, selected_loss, selected_metric, model = min(
+        candidates, key=lambda item: item[0]
+    )
     pred = model.predict(x_test)
     report = {
         "target": "log(future_market_value / current_market_value)",
@@ -285,7 +292,7 @@ def train(frame: pd.DataFrame) -> None:
         "validation_selection_metric": "median absolute percentage error on value-change target",
         "candidate_test_scores": {
             label: metrics(y_test, candidate.predict(x_test), test_df.value_eur.to_numpy())
-            for _, label, candidate in candidates
+            for _, label, _, _, candidate in candidates
         },
         "catboost_selected": metrics(y_test, pred, test_df.value_eur.to_numpy()),
         "best_iteration": int(model.get_best_iteration()),
@@ -301,13 +308,26 @@ def train(frame: pd.DataFrame) -> None:
     for col in CATEGORICAL:
         final_x[col] = final_x[col].fillna("Unknown").astype(str)
     final_model = CatBoostRegressor(
-        loss_function="RMSE", iterations=max(100, model.get_best_iteration() + 1),
+        loss_function=selected_loss, eval_metric=selected_metric,
+        iterations=max(100, model.get_best_iteration() + 1),
         depth=7, learning_rate=0.035, l2_leaf_reg=8, random_seed=42,
         verbose=False, allow_writing_files=False, thread_count=4,
     ).fit(final_x, final_fit[TARGET], cat_features=cat_idx, verbose=False)
     joblib.dump({"model": final_model, "features": features, "numeric": NUMERIC,
                  "categorical": CATEGORICAL, "target": TARGET,
                  "training_cutoff": str(final_fit.date.max().date())}, MODELS / "value_change_catboost.joblib")
+    # Export an exact, standalone CatBoost predictor so the production function
+    # doesn't need CatBoost, SciPy, pandas, or its plotting dependencies installed.
+    standalone_path = APP_MODELS / "catboost_standalone.py"
+    final_model.save_model(str(standalone_path), format="python", pool=final_x)
+    sys.path.insert(0, str(APP_ROOT))
+    from models.value_change_predictor import ValueChangePredictor
+
+    runtime_model = ValueChangePredictor(features, NUMERIC, CATEGORICAL)
+    joblib.dump({"model": runtime_model, "features": features, "numeric": NUMERIC,
+                 "categorical": CATEGORICAL, "target": TARGET,
+                 "training_cutoff": str(final_fit.date.max().date())},
+                APP_MODELS / "value_change_catboost.joblib", compress=3)
     print(json.dumps(report, indent=2))
 
 

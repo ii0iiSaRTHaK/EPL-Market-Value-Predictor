@@ -1,14 +1,14 @@
 # Premier League Player Value
 
-**[Live web app](https://epl-market-value-predictor.vercel.app/)**
+**[Live web app](https://predict-marketvalue-epl-git-main-larpers13.vercel.app/)**
 
-A Premier League player search and market-value change estimator. Player names, age, team, and season totals are fetched from public Fantasy Premier League `players_raw.csv` and `teams.csv` datasets hosted by [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League). Searching a player automatically looks up the latest available market-value reference and runs the CatBoost model in `models/value_change_catboost.joblib` to estimate a six-month relative change.
+A Premier League player search and market-value change estimator. Player names, age, team, and season totals are fetched from public Fantasy Premier League `players_raw.csv` and `teams.csv` datasets hosted by [vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League). Searching a player automatically looks up the latest available market-value reference and runs the CatBoost value-change model packaged as lightweight standalone Python inference code and a joblib artifact.
 
 ## Setup
 
 The redesigned interface uses the exact ThreeUI Sylva Living Green source. See [UI-IMPLEMENTATION.md](UI-IMPLEMENTATION.md) for its provenance, build commands, and verification notes. The current frontend build is included; run `npm ci` and `npm run build` when changing UI source.
 
-Requires Node.js 18+ and Python 3.12 or 3.13. No provider API key is needed. Create a project-local Python environment and install the model package into it:
+Requires Node.js 18+ and Python 3.12 or 3.13. No provider API key is needed. Create a project-local Python environment and install the small inference runtime:
 
 ```powershell
 python3.12 --version
@@ -25,9 +25,9 @@ Then open [http://localhost:3001](http://localhost:3001). The server fetches and
 
 ## Deploy to Vercel
 
-Import this Git repository into Vercel with **Root Directory** set to `PL project` and allow Vercel to detect Python. `vercel.json` installs the frontend dependencies, builds the UI with `npm run build`, and serves `public`. `pyproject.toml` declares the CatBoost inference dependencies and the `api.index:handler` entrypoint. No provider API keys are required.
+Import this Git repository into Vercel with **Root Directory** set to `PL project` and allow Vercel to detect Python. `vercel.json` installs the frontend dependencies, builds the UI with `npm run build`, and serves `public`. `pyproject.toml` declares the lightweight joblib inference dependency and the `api.index:handler` entrypoint. Training-only CatBoost, pandas, and evaluation packages stay in `DataSet/requirements.txt`, outside the deployed app root.
 
-The serverless and local APIs both load `models/value_change_catboost.joblib`. The player flow fetches season stats by name, resolves the latest available Transfermarkt value from `data/current_market_values.json`, then applies the model’s predicted change factor to that baseline.
+The serverless and local APIs both load `models/value_change_catboost.joblib`. It calls the same fitted CatBoost trees through `models/catboost_standalone.py`, exported by CatBoost's standalone Python exporter. This preserves the CatBoost prediction while avoiding its large training runtime in the Vercel function. The player flow fetches season stats by name, resolves the latest available Transfermarkt value from `data/current_market_values.json`, then applies the model’s predicted change factor to that baseline.
 
 After deploying, verify `/api/status`, search for a player, and request a valuation. The API downloads public season CSVs on demand and caches them for six hours per warm function instance.
 
@@ -43,4 +43,4 @@ The CatBoost Huber model was selected on a chronological validation window and s
 
 ## Data and model files
 
-`models/value_change_catboost.joblib` is the active app model. Earlier XGBoost artifacts and notebooks remain available for reference.
+`models/value_change_catboost.joblib` and `models/catboost_standalone.py` are the active app model. Obsolete model binaries have been removed from the app; historical notebooks remain for reference.

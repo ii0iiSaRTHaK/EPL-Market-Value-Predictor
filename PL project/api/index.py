@@ -6,6 +6,7 @@ import io
 import json
 import math
 import re
+import sys
 import unicodedata
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -16,10 +17,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import urlopen
 
 import joblib
-import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 MODEL_PATH = ROOT / "models" / "value_change_catboost.joblib"
 MARKET_VALUES_PATH = ROOT / "data" / "current_market_values.json"
 DATA_BASE = "https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/data"
@@ -155,7 +157,7 @@ def _load_model():
 
 def _predict(player_id):
     if not MODEL_PATH.is_file():
-        raise RuntimeError("The trained CatBoost value-change model file is missing.")
+        raise RuntimeError("The trained value-change model file is missing.")
     season, separator, wanted_name = player_id.partition(":")
     if not separator or season not in SEASONS or not wanted_name:
         raise ValueError("Invalid historical player selection. Search again.")
@@ -196,10 +198,8 @@ def _predict(player_id):
         "club": selected.get("team_name") or "Unknown",
     }
     artifact = _load_model()
-    frame = pd.DataFrame([{name: features.get(name) for name in artifact["features"]}], columns=artifact["features"])
-    for column in artifact["categorical"]:
-        frame[column] = frame[column].fillna("Unknown").astype(str)
-    log_change = float(artifact["model"].predict(frame)[0])
+    prediction_row = {name: features.get(name) for name in artifact["features"]}
+    log_change = float(artifact["model"].predict([prediction_row])[0])
     factor = math.exp(max(min(log_change, 5.0), -5.0))
     return {
         **profile, "age": None if age is None else round(age, 1), "club": features["club"],
