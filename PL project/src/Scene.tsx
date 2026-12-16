@@ -2,6 +2,8 @@ import { createRoot } from 'react-dom/client';
 import { SylvaHero } from '@designcodeio/threeui';
 import '@designcodeio/threeui/style.css';
 
+const PLAYER_VALUE_SCENE_URL = '/landing-pages/player-value-scene.html';
+
 function goTo(id: string, focusSearch = false) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.getElementById(id)?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'start' });
@@ -76,6 +78,7 @@ export function Scene() {
     <div className="shader-frame">
       <SylvaHero
         variant="living-green"
+        sourceUrl={PLAYER_VALUE_SCENE_URL}
         headingFont="lexend"
         bodyFont="lexend"
         headingWeight="300"
