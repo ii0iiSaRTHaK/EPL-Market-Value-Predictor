@@ -6,7 +6,7 @@ import { transform } from 'esbuild';
 
 const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 const client = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-const sourceScene = await readFile(new URL('../public/landing-pages/inner-green-3d.html', import.meta.url), 'utf8');
+const sourceScene = await readFile(new URL('../public/landing-pages/player-value-scene.html', import.meta.url), 'utf8');
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const response = (data, ok = true) => ({ok, json:async () => data});
 const players = [{id:'2025-26:mohamed salah',name:'Mohamed Salah',position:'Midfielder',season:'2025-26'},{id:'2024-25:salah example',name:'Another Salah',position:'Attacker',season:'2024-25'}];
@@ -131,11 +131,13 @@ test('the actual React source component applies configured typography and connec
     for (let tries=0;tries<30&&!app.document.querySelector('iframe');tries++) await pause(10);
     const frame = app.document.querySelector('iframe');
     assert.ok(frame);
-    assert.equal(frame.getAttribute('src'),'/landing-pages/inner-green-3d.html');
+    assert.equal(frame.getAttribute('src'),'/landing-pages/player-value-scene.html');
     frame.contentDocument.open(); frame.contentDocument.write(sourceScene); frame.contentDocument.close();
     frame.dispatchEvent(new app.window.Event('load')); await pause(20);
     assert.equal(frame.dataset.integration,'ready');
     assert.equal(frame.contentDocument.querySelector('.headline span i').textContent,'See the player.');
+    assert.equal(frame.contentDocument.querySelector('.card--about img').alt,'A football resting on a grass pitch at sunrise');
+    assert.equal(frame.contentDocument.querySelector('.card--stove img').alt,'A football stadium seen beyond the pitch');
     const typography = frame.contentDocument.querySelector('#threeui-page-typography').textContent;
     assert.match(typography,/font-weight: 300/);
     assert.match(typography,/calc\(63 \* var\(--u\)\)/);

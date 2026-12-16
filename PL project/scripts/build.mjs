@@ -9,7 +9,8 @@ const source = await readFile(path.join(vendor, 'src/shaders/landing-pages/Landi
 // Isolate the registered Sylva export from unrelated, unpublished page imports.
 // The component body, frame, typography hook and recipes remain exact source.
 const variants = source.match(/export const SYLVA_HERO_VARIANTS = [^\n]+/)[0];
-const baseUrl = source.match(/const SYLVA_HERO_BASE_URL = [^\n]+/)[0];
+const baseUrl = source.match(/const SYLVA_HERO_BASE_URL = [^\n]+/)[0]
+  .replace('"/landing-pages/inner-green-3d.html"', '"/landing-pages/player-value-scene.html"');
 const titles = source.slice(source.indexOf('const SYLVA_HERO_TITLES:'), source.indexOf('export function SylvaHero'));
 const component = source.slice(source.indexOf('export function SylvaHero'));
 if (!component.trimEnd().endsWith('}')) throw new Error('Unexpected registered component boundary.');

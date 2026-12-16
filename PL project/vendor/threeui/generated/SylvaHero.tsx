@@ -6,7 +6,7 @@ import { SYLVA_TYPOGRAPHY } from '../src/shaders/landing-pages/pageRecipes';
 export const SYLVA_HERO_VARIANTS = ["living-green", "sakura-sunset", "maple-autumn", "sequoia-mist"] as const;
 type SylvaHeroVariant = (typeof SYLVA_HERO_VARIANTS)[number];
 type SylvaHeroProps = LandingPageProps & PageTypographyProps & { variant?: 'living-green' };
-const SYLVA_HERO_BASE_URL = "/landing-pages/inner-green-3d.html";
+const SYLVA_HERO_BASE_URL = "/landing-pages/player-value-scene.html";
 const SYLVA_HERO_TITLES: Record<SylvaHeroVariant, string> = {
   "living-green": "Sylva — Into the living world",
   "sakura-sunset": "Sylva — Sakura Sunset",
